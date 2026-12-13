@@ -18,6 +18,18 @@ export interface Item {
   note?: string;
 }
 
+export interface Checkup {
+  id: string;
+  title: string;
+  /** Who to see, e.g. "Dentist". */
+  expert: string;
+  emoji: string;
+  everyMonths: number;
+  /** dateKey of the last visit, if any. */
+  lastDone?: string;
+  note?: string;
+}
+
 /** dateKey ("YYYY-MM-DD") -> itemId -> status */
 export type Log = Record<string, Record<string, Status>>;
 
@@ -25,6 +37,7 @@ export interface AppData {
   version: 1;
   sections: Section[];
   items: Item[];
+  checkups: Checkup[];
   log: Log;
   /** itemId@dateKey entries we already notified about, so reminders fire once. */
   notified: string[];

@@ -1,4 +1,4 @@
-import type { AppData, Item, Section } from "./types";
+import type { AppData, Checkup, Item, Section } from "./types";
 
 export const DEFAULT_SECTIONS: Section[] = [
   { id: "hair", name: "Hair", emoji: "💆", color: "#7c3aed" },
@@ -40,11 +40,22 @@ export const DEFAULT_ITEMS: Item[] = [
   { id: "food-dinner", sectionId: "food", title: "Light dinner before 9 pm", time: "20:30" },
 ];
 
+// Starting intervals only. Your doctor may suggest different ones; edit them in the Checkups tab.
+export const DEFAULT_CHECKUPS: Checkup[] = [
+  { id: "full-body", title: "Full body health checkup", expert: "General physician", emoji: "🩺", everyMonths: 12, note: "Blood count, sugar, lipids, thyroid, liver, kidney, vitamin D and B12." },
+  { id: "derm", title: "Hair and skin review", expert: "Dermatologist", emoji: "💆", everyMonths: 3, note: "Track hair-loss progress and adjust the plan." },
+  { id: "dentist", title: "Dental check and cleaning", expert: "Dentist", emoji: "🦷", everyMonths: 6 },
+  { id: "eyes", title: "Eye exam", expert: "Ophthalmologist", emoji: "👁️", everyMonths: 12 },
+  { id: "bp", title: "Blood pressure and weight check", expert: "Home or clinic", emoji: "❤️", everyMonths: 1 },
+  { id: "diet", title: "Diet review", expert: "Nutritionist", emoji: "🥗", everyMonths: 6 },
+];
+
 export function defaultData(): AppData {
   return {
     version: 1,
     sections: DEFAULT_SECTIONS.map((s) => ({ ...s })),
     items: DEFAULT_ITEMS.map((i) => ({ ...i, days: i.days ? [...i.days] : undefined })),
+    checkups: DEFAULT_CHECKUPS.map((c) => ({ ...c })),
     log: {},
     notified: [],
     remindersOn: false,

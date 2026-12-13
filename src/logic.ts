@@ -1,4 +1,4 @@
-import type { AppData, Item, Log, Status } from "./types";
+import type { AppData, Checkup, Item, Log, Status } from "./types";
 
 export function dateKey(d: Date): string {
   const y = d.getFullYear();
@@ -97,4 +97,45 @@ export function history(data: AppData, today: Date, days: number, sectionId?: st
 export function pruneNotified(notified: string[], today: Date): string[] {
   const key = dateKey(today);
   return notified.filter((n) => n.endsWith(`@${key}`));
+}
+
+export function fromDateKey(key: string): Date {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+export function addMonths(d: Date, n: number): Date {
+  const r = new Date(d.getFullYear(), d.getMonth() + n, 1);
+  const last = new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate();
+  r.setDate(Math.min(d.getDate(), last));
+  return r;
+}
+
+function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+/** Next due date; a checkup never done is due today. */
+export function checkupDue(c: Checkup, today: Date): Date {
+  return c.lastDone ? addMonths(fromDateKey(c.lastDone), c.everyMonths) : startOfDay(today);
+}
+
+/** Whole days until due; negative when overdue. */
+export function daysUntil(c: Checkup, today: Date): number {
+  return Math.round((checkupDue(c, today).getTime() - startOfDay(today).getTime()) / 86_400_000);
+}
+
+/** Checkups due within `withinDays`, most urgent first. */
+export function checkupsDue(checkups: Checkup[], today: Date, withinDays = 7): Checkup[] {
+  return checkups
+    .filter((c) => daysUntil(c, today) <= withinDays)
+    .sort((a, b) => daysUntil(a, today) - daysUntil(b, today));
+}
+
+export function describeDue(days: number, neverDone: boolean): string {
+  if (neverDone) return "Not done yet";
+  if (days < 0) return `Overdue by ${-days} day${days === -1 ? "" : "s"}`;
+  if (days === 0) return "Due today";
+  if (days < 45) return `Due in ${days} day${days === 1 ? "" : "s"}`;
+  return `Due in ${Math.round(days / 30)} months`;
 }

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultData } from "./defaults";
 import {
   addDays,
+  checkupDue,
+  checkupsDue,
   dateKey,
+  daysUntil,
+  describeDue,
   dueReminders,
   history as dayHistory,
   itemsFor,
@@ -13,11 +17,19 @@ import {
   statusOf,
   streak,
 } from "./logic";
-import { notify, permission, requestPermission, type Permission } from "./reminders";
+import { notify, notifyCheckup, permission, requestPermission, type Permission } from "./reminders";
 import { exportJson, importJson, load, save } from "./storage";
-import type { AppData, Item, Section, Status } from "./types";
+import type { AppData, Checkup, Item, Section, Status } from "./types";
 
-type Tab = "today" | "progress" | "routines" | "settings";
+type Tab = "today" | "progress" | "checkups" | "routines" | "settings";
+const TAB_DEFS = [
+  ["today", "☀️", "Today"],
+  ["progress", "📈", "Progress"],
+  ["checkups", "🩺", "Checkups"],
+  ["routines", "📝", "Routines"],
+  ["settings", "⚙️", "Settings"],
+] as const;
+const TABS: Tab[] = TAB_DEFS.map(([id]) => id);
 const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 
 function useNow(intervalMs = 30_000): Date {
@@ -41,7 +53,12 @@ export default function App() {
   const dataRef = useRef(data);
   dataRef.current = data;
 
-  useEffect(() => save(data), [data]);
+  useEffect(() => {
+    save(data);
+  }, [data]);
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [tab]);
 
   const mark = useCallback((d: Date, itemId: string, status: Status | undefined) => {
     setData((prev) => ({ ...prev, log: setStatus(prev.log, d, itemId, status) }));
@@ -51,6 +68,13 @@ export default function App() {
   useEffect(() => {
     const apply = (action: string | null, itemId: string | null, date: string | null) => {
       if (!itemId || !date || (action !== "done" && action !== "skip")) return;
+      if (itemId.startsWith("checkup:")) {
+        if (action === "done") {
+          const id = itemId.slice(8);
+          setData((prev) => ({ ...prev, checkups: prev.checkups.map((c) => (c.id === id ? { ...c, lastDone: date } : c)) }));
+        }
+        return;
+      }
       mark(fromKey(date), itemId, action === "done" ? "done" : "skipped");
     };
     const params = new URLSearchParams(location.search);
@@ -69,34 +93,46 @@ export default function App() {
   useEffect(() => {
     const d = dataRef.current;
     if (!d.remindersOn) return;
-    const due = dueReminders(d, now);
-    if (due.length === 0) return;
     const key = dateKey(now);
+    // Checkups: one nudge per day, from 10 am, for anything due within 3 days.
+    const checkupKeys =
+      now.getHours() >= 10
+        ? checkupsDue(d.checkups, now, 3).filter((c) => !d.notified.includes(`checkup:${c.id}@${key}`))
+        : [];
+    checkupKeys.forEach((c) => notifyCheckup(c, describeDue(daysUntil(c, now), !c.lastDone), key));
+    const due = dueReminders(d, now);
+    if (due.length === 0 && checkupKeys.length === 0) return;
     // Only the latest few, so opening the app at night does not fire a burst.
     due.slice(-3).forEach((item) => notify(item, d.sections.find((s) => s.id === item.sectionId), key));
     setData((prev) => ({
       ...prev,
-      notified: [...pruneNotified(prev.notified, now), ...due.map((i) => `${i.id}@${key}`)],
+      notified: [
+        ...pruneNotified(prev.notified, now),
+        ...due.map((i) => `${i.id}@${key}`),
+        ...checkupKeys.map((c) => `checkup:${c.id}@${key}`),
+      ],
     }));
   }, [now, data.remindersOn]);
 
   return (
     <div className="app">
+      <div className="bg-blobs" aria-hidden>
+        <span />
+        <span />
+        <span />
+      </div>
       <main>
-        {tab === "today" && <TodayView data={data} now={now} mark={mark} />}
-        {tab === "progress" && <ProgressView data={data} now={now} />}
-        {tab === "routines" && <RoutinesView data={data} setData={setData} />}
-        {tab === "settings" && <SettingsView data={data} setData={setData} />}
+        <div key={tab} className="page">
+          {tab === "today" && <TodayView data={data} now={now} mark={mark} goCheckups={() => setTab("checkups")} />}
+          {tab === "progress" && <ProgressView data={data} now={now} />}
+          {tab === "checkups" && <CheckupsView data={data} setData={setData} now={now} />}
+          {tab === "routines" && <RoutinesView data={data} setData={setData} />}
+          {tab === "settings" && <SettingsView data={data} setData={setData} />}
+        </div>
       </main>
-      <nav className="tabs">
-        {(
-          [
-            ["today", "☀️", "Today"],
-            ["progress", "📈", "Progress"],
-            ["routines", "📝", "Routines"],
-            ["settings", "⚙️", "Settings"],
-          ] as const
-        ).map(([id, icon, label]) => (
+      <nav className="tabs" style={{ ["--tab" as string]: TABS.indexOf(tab) }}>
+        <span className="tab-indicator" aria-hidden />
+        {TAB_DEFS.map(([id, icon, label]) => (
           <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
             <span className="tab-icon">{icon}</span>
             {label}
@@ -113,14 +149,21 @@ function Ring({ value, size = 64, color = "var(--accent)" }: { value: number; si
   const r = size / 2 - 6;
   const c = 2 * Math.PI * r;
   return (
-    <svg width={size} height={size} className="ring" aria-hidden>
-      <circle cx={size / 2} cy={size / 2} r={r} stroke="var(--track)" strokeWidth="6" fill="none" />
+    <svg width={size} height={size} className="ring" aria-hidden style={{ ["--c" as string]: c }}>
+      <defs>
+        <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#fde68a" />
+          <stop offset="100%" stopColor="#ffffff" />
+        </linearGradient>
+      </defs>
+      <circle cx={size / 2} cy={size / 2} r={r} stroke="rgb(255 255 255 / 0.25)" strokeWidth="7" fill="none" />
       <circle
+        className="ring-fill"
         cx={size / 2}
         cy={size / 2}
         r={r}
         stroke={color}
-        strokeWidth="6"
+        strokeWidth="7"
         fill="none"
         strokeLinecap="round"
         strokeDasharray={c}
@@ -131,17 +174,50 @@ function Ring({ value, size = 64, color = "var(--accent)" }: { value: number; si
   );
 }
 
-function TodayView({ data, now, mark }: { data: AppData; now: Date; mark: (d: Date, id: string, s: Status | undefined) => void }) {
+function TodayView({
+  data,
+  now,
+  mark,
+  goCheckups,
+}: {
+  data: AppData;
+  now: Date;
+  mark: (d: Date, id: string, s: Status | undefined) => void;
+  goCheckups: () => void;
+}) {
   const [offset, setOffset] = useState(0);
   const day = addDays(now, offset);
   const isToday = offset === 0;
   const total = progress(data, day);
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const dueNow = isToday ? itemsFor(data.items, day).filter((i) => minutesOf(i.time) <= nowMin && !statusOf(data.log, day, i.id)) : [];
+  const ratio = total.total ? total.done / total.total : 0;
+  const [burst, setBurst] = useState<{ id: number; big: boolean } | null>(null);
+  const prev = useRef<Record<string, number> | null>(null);
+
+  // Confetti when a section (or the whole day) becomes complete.
+  useEffect(() => {
+    const snapshot: Record<string, number> = { all: ratio };
+    for (const s of data.sections) {
+      const p = progress(data, day, s.id);
+      snapshot[s.id] = p.total ? p.done / p.total : 0;
+    }
+    const before = prev.current;
+    prev.current = snapshot;
+    if (!before) return;
+    if (snapshot.all === 1 && before.all < 1) setBurst({ id: Date.now(), big: true });
+    else if (Object.keys(snapshot).some((k) => k !== "all" && snapshot[k] === 1 && (before[k] ?? 0) < 1)) setBurst({ id: Date.now(), big: false });
+  });
+  useEffect(() => {
+    prev.current = null;
+  }, [offset]);
+
   const label = isToday ? "Today" : offset === -1 ? "Yesterday" : day.toLocaleDateString(undefined, { weekday: "long" });
 
   return (
     <>
+      {burst && <Confetti key={burst.id} big={burst.big} onDone={() => setBurst(null)} />}
+      {ratio === 1 && <div className="all-done">🎉 Everything done for {isToday ? "today" : "this day"}. Great job!</div>}
       <header className="hero">
         <div>
           <div className="day-nav">
@@ -149,16 +225,34 @@ function TodayView({ data, now, mark }: { data: AppData; now: Date; mark: (d: Da
             <h1>{label}</h1>
             <button onClick={() => setOffset(Math.min(0, offset + 1))} disabled={isToday} aria-label="Next day">›</button>
           </div>
-          <p className="muted">{day.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}</p>
+          <p className="hero-sub">{day.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}</p>
           <p className="big">
             {total.done} of {total.total} done
           </p>
         </div>
         <div className="ring-wrap">
-          <Ring value={total.total ? total.done / total.total : 0} size={84} />
-          <span>{total.total ? Math.round((100 * total.done) / total.total) : 0}%</span>
+          <Ring value={ratio} size={92} color="url(#ring-grad)" />
+          <span key={total.done} className="ring-pct">{Math.round(ratio * 100)}%</span>
         </div>
       </header>
+
+      {isToday && checkupsDue(data.checkups, now, 14).length > 0 && (
+        <section className="card checkup-alert" onClick={goCheckups} role="button">
+          <h2>🩺 Checkups coming up</h2>
+          {checkupsDue(data.checkups, now, 14)
+            .slice(0, 3)
+            .map((c) => {
+              const d = daysUntil(c, now);
+              return (
+                <div key={c.id} className="checkup-mini">
+                  <span>{c.emoji}</span>
+                  <span className="grow">{c.title}</span>
+                  <span className={`pill ${d < 0 || !c.lastDone ? "late" : "soon"}`}>{describeDue(d, !c.lastDone)}</span>
+                </div>
+              );
+            })}
+        </section>
+      )}
 
       {dueNow.length > 0 && (
         <section className="card due">
@@ -174,13 +268,18 @@ function TodayView({ data, now, mark }: { data: AppData; now: Date; mark: (d: Da
         if (items.length === 0) return null;
         const p = progress(data, day, s.id);
         return (
-          <section key={s.id} className="card">
-            <h2 style={{ color: s.color }}>
-              {s.emoji} {s.name}
+          <section key={s.id} className={`card section ${p.done === p.total ? "complete" : ""}`} style={{ ["--sec" as string]: s.color }}>
+            <h2>
+              <span className="sec-emoji">{s.emoji}</span>
+              <span style={{ color: s.color }}>{s.name}</span>
               <span className="count">
+                {p.done === p.total ? "✨ " : ""}
                 {p.done}/{p.total}
               </span>
             </h2>
+            <div className="mini-track">
+              <div className="mini-fill" style={{ width: `${(100 * p.done) / p.total}%` }} />
+            </div>
             {items.map((i) => (
               <ItemRow key={i.id} item={i} status={statusOf(data.log, day, i.id)} onSet={(st) => mark(day, i.id, st)} />
             ))}
@@ -199,7 +298,11 @@ function ItemRow({ item, section, status, onSet }: { item: Item; section?: Secti
         aria-label={status === "done" ? `Undo ${item.title}` : `Mark ${item.title} done`}
         onClick={() => onSet(status === "done" ? undefined : "done")}
       >
-        {status === "done" ? "✓" : ""}
+        {status === "done" && (
+          <svg viewBox="0 0 24 24" className="tick">
+            <path d="M5 12.5l4.5 4.5L19 7.5" />
+          </svg>
+        )}
       </button>
       <div className="item-text">
         <div className="item-title">
@@ -231,12 +334,16 @@ function ProgressView({ data, now }: { data: AppData; now: Date }) {
       <section className="card">
         <h2>Last 4 weeks</h2>
         <div className="heat">
-          {month.map(({ date, ratio }) => (
+          {month.map(({ date, ratio }, idx) => (
             <div
               key={dateKey(date)}
               className="heat-cell"
               title={`${date.toLocaleDateString()}: ${ratio === null ? "nothing scheduled" : Math.round(ratio * 100) + "%"}`}
-              style={{ background: ratio === null ? "var(--track)" : `color-mix(in srgb, var(--accent) ${Math.round(15 + ratio * 85)}%, white)` }}
+              style={{
+                ["--d" as string]: idx,
+                background: ratio === null ? "var(--track)" : `color-mix(in srgb, var(--accent) ${Math.round(12 + ratio * 88)}%, var(--card))`,
+                color: ratio !== null && ratio > 0.5 ? "#fff" : undefined,
+              }}
             >
               {date.getDate()}
             </div>
@@ -251,13 +358,15 @@ function ProgressView({ data, now }: { data: AppData; now: Date }) {
           <section key={s.id} className="card">
             <h2 style={{ color: s.color }}>
               {s.emoji} {s.name}
-              <span className="count">🔥 {st} day{st === 1 ? "" : "s"}</span>
+              <span className={`count streak ${st > 0 ? "hot" : ""}`}>
+                <span className="flame">🔥</span> {st} day{st === 1 ? "" : "s"}
+              </span>
             </h2>
             <div className="bars">
-              {week.map(({ date, ratio }) => (
+              {week.map(({ date, ratio }, idx) => (
                 <div key={dateKey(date)} className="bar-col">
                   <div className="bar-track">
-                    <div className="bar" style={{ height: `${(ratio ?? 0) * 100}%`, background: s.color }} />
+                    <div className="bar" style={{ height: `${(ratio ?? 0) * 100}%`, background: `linear-gradient(to top, ${s.color}, color-mix(in srgb, ${s.color} 55%, white))`, ["--d" as string]: idx }} />
                   </div>
                   <span className="muted small">{DAY_LETTERS[date.getDay()]}</span>
                 </div>
@@ -266,6 +375,99 @@ function ProgressView({ data, now }: { data: AppData; now: Date }) {
           </section>
         );
       })}
+    </>
+  );
+}
+
+/* ---------------- Checkups ---------------- */
+
+function CheckupsView({ data, setData, now }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; now: Date }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const update = (id: string, patch: Partial<Checkup>) =>
+    setData((d) => ({ ...d, checkups: d.checkups.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
+  const sorted = [...data.checkups].sort((a, b) => daysUntil(a, now) - daysUntil(b, now));
+  const add = () => {
+    const id = `c-${Date.now().toString(36)}`;
+    setData((d) => ({ ...d, checkups: [...d.checkups, { id, title: "New checkup", expert: "Doctor", emoji: "🩺", everyMonths: 12 }] }));
+    setEditing(id);
+  };
+
+  return (
+    <>
+      <header className="hero simple">
+        <h1>Checkups</h1>
+        <p className="muted">Doctor and expert visits that repeat every few months. You get a reminder when one is close.</p>
+      </header>
+      {sorted.map((c) => {
+        const days = daysUntil(c, now);
+        const due = checkupDue(c, now);
+        const span = c.everyMonths * 30.4;
+        const elapsed = c.lastDone ? Math.min(1, Math.max(0, 1 - days / span)) : 1;
+        const tone = !c.lastDone || days < 0 ? "late" : days <= 14 ? "soon" : "ok";
+        return (
+          <section key={c.id} className={`card checkup ${tone}`}>
+            <div className="checkup-head">
+              <span className="checkup-emoji">{c.emoji}</span>
+              <div className="grow">
+                <div className="checkup-title">{c.title}</div>
+                <div className="muted small">
+                  {c.expert} · every {c.everyMonths} month{c.everyMonths === 1 ? "" : "s"}
+                </div>
+              </div>
+              <span className={`pill ${tone}`}>{describeDue(days, !c.lastDone)}</span>
+            </div>
+            <div className="mini-track">
+              <div className="mini-fill" style={{ width: `${elapsed * 100}%` }} />
+            </div>
+            <div className="muted small">
+              {c.lastDone ? `Last visit ${fromKey(c.lastDone).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })} · next ${due.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : "No visit logged yet."}
+              {c.note ? ` · ${c.note}` : ""}
+            </div>
+            <div className="btn-row checkup-actions">
+              <button className="primary" onClick={() => update(c.id, { lastDone: dateKey(now) })}>
+                ✓ Done today
+              </button>
+              <button onClick={() => setEditing(editing === c.id ? null : c.id)}>{editing === c.id ? "Close" : "Edit"}</button>
+            </div>
+            {editing === c.id && (
+              <div className="checkup-edit">
+                <div className="edit-top">
+                  <input className="emoji-input" value={c.emoji} aria-label="Emoji" onChange={(e) => update(c.id, { emoji: e.target.value })} />
+                  <input value={c.title} aria-label="Checkup" onChange={(e) => update(c.id, { title: e.target.value })} />
+                </div>
+                <label>
+                  Who
+                  <input value={c.expert} onChange={(e) => update(c.id, { expert: e.target.value })} />
+                </label>
+                <label>
+                  Every (months)
+                  <input type="number" min={1} max={60} value={c.everyMonths} onChange={(e) => update(c.id, { everyMonths: Math.max(1, Number(e.target.value) || 1) })} />
+                </label>
+                <label>
+                  Last visit
+                  <input type="date" value={c.lastDone ?? ""} max={dateKey(now)} onChange={(e) => update(c.id, { lastDone: e.target.value || undefined })} />
+                </label>
+                <label>
+                  Note
+                  <input value={c.note ?? ""} onChange={(e) => update(c.id, { note: e.target.value || undefined })} />
+                </label>
+                <button
+                  className="link danger"
+                  onClick={() => confirm(`Remove "${c.title}"?`) && setData((d) => ({ ...d, checkups: d.checkups.filter((x) => x.id !== c.id) }))}
+                >
+                  Remove checkup
+                </button>
+              </div>
+            )}
+          </section>
+        );
+      })}
+      <button className="add-wide" onClick={add}>
+        + Add a checkup or expert
+      </button>
+      <p className="muted small disclaimer">
+        These intervals are general starting points, not medical advice. Ask your doctor how often you need each one, and set it here.
+      </p>
     </>
   );
 }
@@ -471,5 +673,48 @@ function SettingsView({ data, setData }: { data: AppData; setData: React.Dispatc
         </button>
       </section>
     </>
+  );
+}
+
+/* ---------------- Confetti ---------------- */
+
+const CONFETTI_COLORS = ["#f43f5e", "#f59e0b", "#10b981", "#3b82f6", "#a855f7", "#14b8a6", "#facc15"];
+
+function Confetti({ big, onDone }: { big: boolean; onDone: () => void }) {
+  const pieces = useMemo(
+    () =>
+      Array.from({ length: big ? 90 : 40 }, (_, i) => ({
+        i,
+        left: Math.random() * 100,
+        dx: (Math.random() - 0.5) * 220,
+        rot: Math.random() * 720 - 360,
+        delay: Math.random() * 0.25,
+        dur: 1.4 + Math.random() * 1.1,
+        color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+        round: Math.random() < 0.35,
+      })),
+    [big],
+  );
+  useEffect(() => {
+    const t = setTimeout(onDone, 2800);
+    return () => clearTimeout(t);
+  }, [onDone]);
+  return (
+    <div className="confetti" aria-hidden>
+      {pieces.map((p) => (
+        <span
+          key={p.i}
+          className={p.round ? "round" : ""}
+          style={{
+            left: `${p.left}%`,
+            background: p.color,
+            animationDelay: `${p.delay}s`,
+            animationDuration: `${p.dur}s`,
+            ["--dx" as string]: `${p.dx}px`,
+            ["--rot" as string]: `${p.rot}deg`,
+          }}
+        />
+      ))}
+    </div>
   );
 }

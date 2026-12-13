@@ -7,6 +7,7 @@ A personal body-care tracker you install on your phone. Each part of your routin
 - **Today:** today's checklist by section, a "Did you do these yet?" card for anything overdue, and ‹ › to fill in past days.
 - **Progress:** a 4-week heat map, plus a streak and 7-day chart for each section.
 - **Routines:** edit items, reminder times and days of the week, and add or remove sections.
+- **Checkups:** repeat doctor and expert visits (full body checkup, dermatologist, dentist, eyes, BP, nutritionist) with due/overdue status and reminders.
 - **Reminders:** notifications with Done and Skip buttons.
 - **Private:** all data stays on the device (localStorage). Back it up to a JSON file and restore it from Settings.
 

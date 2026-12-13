@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultData } from "./defaults";
-import { addDays, appliesOn, dateKey, dueReminders, history, itemsFor, progress, setStatus, streak } from "./logic";
+import { addDays, addMonths, appliesOn, checkupsDue, daysUntil, dateKey, dueReminders, history, itemsFor, progress, setStatus, streak } from "./logic";
 import type { AppData } from "./types";
 
 // Wednesday 10 Dec 2025, 09:00 local time.
@@ -77,5 +77,27 @@ describe("reminders", () => {
     expect(dueReminders(d, WED).map((i) => i.id)).toEqual(["wash", "sun"]);
     d = { ...d, log: setStatus(d.log, WED, "wash", "done"), notified: ["sun@2025-12-10"] };
     expect(dueReminders(d, WED)).toEqual([]);
+  });
+});
+
+describe("checkups", () => {
+  const base = { id: "c", title: "T", expert: "E", emoji: "x", everyMonths: 6 };
+  it("adds months, clamping to month end", () => {
+    expect(dateKey(addMonths(new Date(2025, 7, 31), 6))).toBe("2026-02-28");
+  });
+  it("is due today when never done", () => {
+    expect(daysUntil(base, WED)).toBe(0);
+  });
+  it("counts days until and overdue", () => {
+    expect(daysUntil({ ...base, lastDone: "2025-06-20" }, WED)).toBe(10);
+    expect(daysUntil({ ...base, lastDone: "2025-06-01" }, WED)).toBe(-9);
+  });
+  it("lists due checkups, most urgent first", () => {
+    const list = [
+      { ...base, id: "later", lastDone: "2025-11-01" },
+      { ...base, id: "soon", lastDone: "2025-06-15" },
+      { ...base, id: "over", lastDone: "2025-05-01" },
+    ];
+    expect(checkupsDue(list, WED).map((c) => c.id)).toEqual(["over", "soon"]);
   });
 });
