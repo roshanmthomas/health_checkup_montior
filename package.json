@@ -1,0 +1,33 @@
+{
+  "name": "body-care",
+  "version": "1.0.0",
+  "description": "Personal body-care tracker: daily routines, reminders and streaks",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/roshanmthomas/health_checkup_montior.git"
+  },
+  "bugs": {
+    "url": "https://github.com/roshanmthomas/health_checkup_montior/issues"
+  },
+  "homepage": "https://github.com/roshanmthomas/health_checkup_montior#readme",
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21",
+    "vitest": "^2.1.9"
+  },
+  "private": true,
+  "type": "module"
+}
